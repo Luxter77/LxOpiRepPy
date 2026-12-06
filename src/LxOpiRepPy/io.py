@@ -89,7 +89,7 @@ class JsonEncoder(json.JSONEncoder):
         json_str = json.dumps(data, cls=custom_encoder)
         ```
     """
-    def default(self, o):
+    def default(self, o):# -> Any | dict[str, Any]:
         """
         Overrides the default method of `json.JSONEncoder` to handle encoding
         for specific data types during JSON serialization.
@@ -117,6 +117,8 @@ class JsonEncoder(json.JSONEncoder):
         if isinstance(o, dt.date):
             return o.isoformat()
         if isinstance(o, Decimal):
+            return float(o)
+        if isinstance(o, int):
             return float(o)
         if isinstance(o, bytes):
             return base64.b64encode(o).decode('utf-8')
