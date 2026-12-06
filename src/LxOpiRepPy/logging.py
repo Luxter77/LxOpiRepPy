@@ -487,7 +487,29 @@ except KeyboardInterrupt:
     print("\\x1b[90m--- Log Viewer Terminated ---\\x1b[0m")
 except OSError as e:
     print(f"\\x1b[31m--- Log Viewer Error: {e} ---\\x1b[0m")
-"""
+        """
+
+        self._linux_viewer_script = """
+import os
+import sys
+
+fifo_path = sys.argv[1]
+print("\\x1b[90m--- Log Viewer Initialized (PID: " + str(os.getpid()) + ") ---\\x1b[0m")
+sys.stdout.flush()
+
+try:
+    with open(fifo_path, "r", encoding="utf-8", errors="replace") as pipe:
+        while True:
+            line = pipe.readline()
+            if not line:
+                break
+            sys.stdout.write(line)
+            sys.stdout.flush()
+except KeyboardInterrupt:
+    print("\\x1b[90m--- Log Viewer Terminated ---\\x1b[0m")
+except OSError as e:
+    print(f"\\x1b[31m--- Log Viewer Error: {e} ---\\x1b[0m")
+        """
 
         self._launch_terminal()
         self.setFormatter(
