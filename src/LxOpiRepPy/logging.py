@@ -8,6 +8,7 @@ import ctypes
 import uuid
 
 if sys.platform == "win32":
+    from .process_win  import WinProcessHandle
     from ctypes import wintypes
     import msvcrt
 
@@ -16,12 +17,10 @@ from tqdm.auto import tqdm # pylint: disable=import-error # bug
 # COLORS!
 try:
     import colorama as col
-
     # see https://github.com/tartley/col/issues/21
     # breaks some windows systems but fixes other windows systems
     col.deinit()
     col.init(strip=False)
-
     COL_IMPORTED = True
 except ImportError:
     COL_IMPORTED = False
@@ -299,82 +298,6 @@ class ColoredTerminalFormatter(logging.Formatter):
 
         return "\n".join(lines)
 
-class _WinProcessHandle:
-    """Minimal Popen-compatible wrapper around a Windows process handle."""
-
-    _SYNCHRONIZE = 0x00100000
-    _PROCESS_TERMINATE = 0x0001
-    _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-    _WAIT_OBJECT_0 = 0x00000000
-    _WAIT_TIMEOUT = 0x00000102
-
-    def __init__(self, pid):
-        self.pid = pid
-        self.returncode = None
-        self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        self._kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-        self._kernel32.OpenProcess.restype = wintypes.HANDLE
-        self._kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-        self._kernel32.WaitForSingleObject.restype = wintypes.DWORD
-        self._kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-        self._kernel32.GetExitCodeProcess.restype = wintypes.BOOL
-        self._kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
-        self._kernel32.TerminateProcess.restype = wintypes.BOOL
-        self._kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-        self._kernel32.CloseHandle.restype = wintypes.BOOL
-
-        access = self._SYNCHRONIZE | self._PROCESS_TERMINATE | self._PROCESS_QUERY_LIMITED_INFORMATION
-        self._handle = self._kernel32.OpenProcess(access, False, pid)
-        if not self._handle:
-            raise ctypes.WinError(ctypes.get_last_error())
-
-    def _close_handle(self):
-        if self._handle:
-            self._kernel32.CloseHandle(self._handle)
-            self._handle = None
-
-    def _latch_exit_code(self):
-        code = wintypes.DWORD(0)
-        if self._handle and self._kernel32.GetExitCodeProcess(self._handle, ctypes.byref(code)):
-            self.returncode = code.value
-        else:
-            self.returncode = 0
-        self._close_handle()
-        return self.returncode
-
-    def poll(self):
-        if self.returncode is not None:
-            return self.returncode
-        if not self._handle:
-            self.returncode = 0
-            return 0
-        if self._kernel32.WaitForSingleObject(self._handle, 0) == self._WAIT_OBJECT_0:
-            return self._latch_exit_code()
-        return None
-
-    def wait(self, timeout=None):
-        if self.returncode is not None:
-            return self.returncode
-        if not self._handle:
-            self.returncode = 0
-            return 0
-        ms = 0xFFFFFFFF if timeout is None else max(0, int(timeout * 1000))
-        res = self._kernel32.WaitForSingleObject(self._handle, ms)
-        if res == self._WAIT_TIMEOUT:
-            raise subprocess.TimeoutExpired(cmd=f"pid:{self.pid}", timeout=timeout)
-        if res == self._WAIT_OBJECT_0:
-            return self._latch_exit_code()
-        raise ctypes.WinError(ctypes.get_last_error())
-
-    def terminate(self):
-        if self.returncode is None and self._handle:
-            self._kernel32.TerminateProcess(self._handle, 1)
-
-    kill = terminate
-
-    def __del__(self):
-        self._close_handle()
-
 class NewWindowHandler(logging.Handler):
     """
     A logging.Handler that streams colored records to a new terminal window.
@@ -540,7 +463,7 @@ except OSError as e:
                 self.fallback_mode = True
                 return
 
-            self._write_fallback(f"New terminal process started with PID: {self.subprocess.pid}\n")
+            self._write_fallback(f"New terminal process started with PID: {self.subprocess.pid}\n") # pyright: ignore[reportOptionalMemberAccess]
         except FileNotFoundError as e:
             missing = e.filename or ("wt.exe" if sys.platform == "win32" else "ghostty")
             self._write_fallback(
@@ -598,7 +521,7 @@ except OSError as e:
 
             self._pipe_writer = os.fdopen(fd, "w", encoding="utf-8", buffering=1, newline="\n")
             fd = None
-            self.subprocess = _WinProcessHandle(viewer_pid.value)
+            self.subprocess = WinProcessHandle(viewer_pid.value)
         except BaseException:
             if fd is not None:
                 os.close(fd)
@@ -619,9 +542,9 @@ except OSError as e:
         viewer_path = os.path.join(temp_dir, "viewer.py")
 
         try:
-            os.mkfifo(fifo_path, 0o600)
+            os.mkfifo(fifo_path, 0o600) # pyright: ignore[reportAttributeAccessIssue]
             with open(viewer_path, "w", encoding="utf-8") as script_file:
-                script_file.write(self._linux_viewer_script)
+                script_file.write(self._linux_viewer_script) # pyright: ignore[reportAttributeAccessIssue]
 
             self.subprocess = subprocess.Popen(
                 [
@@ -647,7 +570,7 @@ except OSError as e:
                 if self.subprocess.poll() is not None:
                     raise OSError(f"ghostty exited early with code {self.subprocess.returncode}")
                 try:
-                    fd = os.open(fifo_path, os.O_WRONLY | os.O_NONBLOCK)
+                    fd = os.open(fifo_path, os.O_WRONLY | os.O_NONBLOCK) # pyright: ignore[reportAttributeAccessIssue]
                     break
                 except OSError as e:
                     if e.errno == errno.ENXIO:
