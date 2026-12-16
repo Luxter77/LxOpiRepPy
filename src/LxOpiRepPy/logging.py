@@ -590,11 +590,20 @@ except OSError as e:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
     @staticmethod
-    def _write_fallback(text):
+    def _write_fallback(text: str):
         if sys.stdout is not None:
             try:
                 sys.stdout.write(text)
                 sys.stdout.flush()
+            except (OSError, ValueError):
+                pass
+
+    @staticmethod
+    def _write_fallback_bytes(bytes: bytes):
+        if sys.stdout is not None:
+            try:
+                sys.stdout.buffer.write(text)
+                sys.stdout.buffer.flush()
             except (OSError, ValueError):
                 pass
 
@@ -638,10 +647,11 @@ except OSError as e:
             if not self.fallback_mode and (self.subprocess is None or self.subprocess.poll() is not None):
                 self._enter_fallback_locked()
 
-    def _write_to_target(self, record_text):
+    def _write_to_target(self, record_text: str, end="\n"):
+        record_text = record_text + end
         with self._state_lock:
             if self.fallback_mode:
-                self._write_fallback(record_text)
+                self._write_fallback(record_text+end)
                 return
 
             try:
@@ -656,9 +666,24 @@ except OSError as e:
                 self._enter_fallback_locked()
                 self._write_fallback(record_text)
 
-    def _write(self, record, end="\n"):
-        self._write_to_target(record + end)
+    def _write_to_target_bytes(self, record: bytes):
+        with self._state_lock:
+            if self.fallback_mode:
+                self._write_fallback(record)
+                return
 
+            try:
+                if self._pipe_writer is not None:
+                    self._pipe_writer.buffer.write(record)
+                    self._pipe_writer.buffer.flush()
+                else:
+                    self._enter_fallback_locked()
+                    self._write_fallback_bytes(record)
+            except (OSError, BrokenPipeError, ValueError) as e:
+                self._write_fallback(f"\n--- ERROR WRITING TO PIPE: {e} ---\n")
+                self._enter_fallback_locked()
+                self._write_fallback_bytes(record)
+    
     def emit(self, record):
         if not record.getMessage().strip() and not record.exc_info and not record.stack_info:
             return

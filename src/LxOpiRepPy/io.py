@@ -359,6 +359,24 @@ class RateLimiter:
         """Perform the rate limit check and block the task if necessary based on the acknowledgment flag."""
         wait = (self.res + self.target_limit - self.epoch) > 0
         if wait and self._akt:
-            asyncio.sleep(wait)
+            await asyncio.sleep(wait)
             self.res = time.time()
             self._akt = False
+
+def ghostty_build_display(png_bytes64: bytes, rows: int = 24) -> bytes:
+    chunk_size = 4096
+    parts = []
+
+    for i in range(0, len(png_bytes64), chunk_size):
+        chunk = png_bytes64[i : i + chunk_size]
+        more = 1 if i + chunk_size < len(png_bytes64) else 0
+
+        if i == 0:
+            header = f"\033_Ga=T,f=100,t=d,C=0,q=2,r={rows},m={more};".encode("ascii")
+        else:
+            header = f"\033_Gm={more};".encode("ascii")
+
+        parts.append(header + chunk + b"\033\\")
+
+    parts.append(b"\n")
+    return b"".join(parts)
